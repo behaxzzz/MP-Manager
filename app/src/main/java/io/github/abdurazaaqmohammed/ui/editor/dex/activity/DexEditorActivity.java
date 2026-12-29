@@ -264,6 +264,7 @@ public class DexEditorActivity extends BaseActivity {
     private SharedPreferences dexPref;
     private Menu optionsMenu;
     private boolean isJavaMode = false;
+    private final Set<String> javaClassesOpening = ConcurrentHashMap.newKeySet();
     // --- UI Components ---
     private DrawerLayout drawerLayout;
     private Toolbar toolbar;
@@ -1520,8 +1521,10 @@ public class DexEditorActivity extends BaseActivity {
             } catch (final Exception e) {
                 if (pd.isCancelling() || Thread.currentThread().isInterrupted()
                         || TransferCancelledException.isCancellation(e)) return;
-                AppExecutors.runOnUiIfAlive(DexEditorActivity.this, () ->
-                        Notify_MT.Notify(DexEditorActivity.this, getString(R.string.error), e.toString(), getString(R.string.close)));
+                AppExecutors.runOnUiIfAlive(DexEditorActivity.this, () -> {
+                    javaClassesOpening.remove(className);
+                    Notify_MT.Notify(DexEditorActivity.this, getString(R.string.error), e.toString(), getString(R.string.close));
+                });
             } finally {
                 pd.onFinished();
                 pd.dismiss();
@@ -1758,6 +1761,9 @@ public class DexEditorActivity extends BaseActivity {
             }
         }
 
+        // A slow decompile must not let a second tap schedule duplicate work.
+        if (!javaClassesOpening.add(className)) return;
+
         final ProgressManager pd = new ProgressManager(this, true)
                 .setOperation(R.string.decompiling)
                 .setText(getString(R.string.decompiling))
@@ -1770,8 +1776,18 @@ public class DexEditorActivity extends BaseActivity {
                 if (pd.isCancelling() || Thread.currentThread().isInterrupted()) return;
                 final String finalJava = java;
                 AppExecutors.runOnUiIfAlive(DexEditorActivity.this, () -> {
-                    if (pd.isCancelling()) return;
-                    addTab(className, SmaliHelper.extractSimpleName(className) + ".java", finalJava, 1);
+                    try {
+                        if (pd.isCancelling()) return;
+                        for (int i = 0; i < tabs.size(); i++) {
+                            if (tabs.get(i).className.equals(className) && tabs.get(i).type == 1) {
+                                showEditor(i);
+                                return;
+                            }
+                        }
+                        addTab(className, SmaliHelper.extractSimpleName(className) + ".java", finalJava, 1);
+                    } finally {
+                        javaClassesOpening.remove(className);
+                    }
                 });
             } catch (final Exception e) {
                 if (pd.isCancelling() || Thread.currentThread().isInterrupted()
